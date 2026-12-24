@@ -1,5 +1,6 @@
-//! `poulailler`: watch the henhouse camera, a Tapo battery camera, from the desktop.
+//! `judas`: watch a Tapo camera from the desktop.
 
+mod country;
 mod decoder;
 mod i18n;
 mod player;
@@ -11,7 +12,7 @@ mod window;
 
 use adw::prelude::*;
 
-const APPLICATION_ID: &str = "be.valuya.Poulailler";
+const APPLICATION_ID: &str = "be.valuya.Judas";
 
 fn main() -> gtk::glib::ExitCode {
     let application = adw::Application::builder()

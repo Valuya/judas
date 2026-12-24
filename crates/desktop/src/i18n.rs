@@ -26,11 +26,54 @@ pub fn tr(english: &'static str) -> &'static str {
 }
 
 const FRENCH: &[(&str, &str)] = &[
-    ("Henhouse", "Poulailler"),
     ("Sign in to the camera", "Connexion à la caméra"),
     (
-        "Use the password of your TP-Link account, the one of the Tapo app. Only its fingerprint is kept, in the system keyring.",
-        "Utilise le mot de passe de ton compte TP-Link, celui de l'app Tapo. Seule son empreinte est gardée, dans le trousseau du système.",
+        "Use the email address and password of your Tapo app. Only fingerprints are kept, in the system keyring.",
+        "Utilise l'e-mail et le mot de passe de ton app Tapo. Seules des empreintes sont gardées, dans le trousseau du système.",
+    ),
+    ("TP-Link account email", "E-mail du compte TP-Link"),
+    ("Verification code", "Code de vérification"),
+    ("Signing in to TP-Link…", "Connexion à TP-Link…"),
+    ("Missing file:", "Fichier manquant :"),
+    (
+        "TP-Link sent a code to the Tapo app on your phone.",
+        "TP-Link a envoyé un code dans l'app Tapo de ton téléphone.",
+    ),
+    (
+        "TP-Link sent you a code by email.",
+        "TP-Link t'a envoyé un code par e-mail.",
+    ),
+    (
+        "TP-Link sent you a code by text message.",
+        "TP-Link t'a envoyé un code par SMS.",
+    ),
+    (
+        "Open your authenticator app to get the code.",
+        "Ouvre ton app d'authentification pour obtenir le code.",
+    ),
+    (
+        "TP-Link refused the sign-in",
+        "TP-Link a refusé la connexion",
+    ),
+    (
+        "TP-Link does not know this email address.",
+        "TP-Link ne connaît pas cette adresse e-mail.",
+    ),
+    (
+        "Check the email address and the password.",
+        "Vérifie l'e-mail et le mot de passe.",
+    ),
+    (
+        "Too many attempts: the account is locked for a while.",
+        "Trop d'essais : le compte est bloqué pour un moment.",
+    ),
+    (
+        "Opened with the camera's access token",
+        "Ouvert avec le jeton d'accès de la caméra",
+    ),
+    (
+        "Opened with the account password",
+        "Ouvert avec le mot de passe du compte",
     ),
     ("TP-Link account password", "Mot de passe du compte TP-Link"),
     (
@@ -43,8 +86,8 @@ const FRENCH: &[(&str, &str)] = &[
         "La caméra a refusé ce mot de passe",
     ),
     (
-        "Check the password. If it is right, turn on “Third-Party Compatibility” in the Tapo app: Me, Third-Party Services.",
-        "Vérifie le mot de passe. S'il est bon, active « Compatibilité tierce » dans l'app Tapo : Moi, Services tiers.",
+        "Sign in with your email address too. Without it, the camera needs “Third-Party Compatibility”, in the Tapo app: Me, Third-Party Services.",
+        "Connecte-toi aussi avec ton e-mail. Sans lui, la caméra demande la « Compatibilité tierce », dans l'app Tapo : Moi, Services tiers.",
     ),
     (
         "This is not a network address",

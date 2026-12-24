@@ -91,10 +91,10 @@ fn has_content(path: &Path) -> bool {
 pub fn new_file(directory: glib::UserDirectory, extension: &str) -> io::Result<PathBuf> {
     let folder = glib::user_special_dir(directory)
         .unwrap_or_else(glib::home_dir)
-        .join("Poulailler");
+        .join("Judas");
     fs::create_dir_all(&folder)?;
     let date = glib::DateTime::now_local()
         .and_then(|now| now.format("%Y-%m-%d %H-%M-%S"))
         .map_err(io::Error::other)?;
-    Ok(folder.join(format!("Poulailler {date}.{extension}")))
+    Ok(folder.join(format!("Judas {date}.{extension}")))
 }

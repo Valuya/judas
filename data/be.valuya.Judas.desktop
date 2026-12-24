@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Judas
+Comment=Watch a Tapo camera
+Comment[fr]=Regarder une caméra Tapo
+Exec=judas
+Icon=be.valuya.Judas
+Terminal=false
+Categories=AudioVideo;Video;GTK;
+Keywords=camera;Tapo;TP-Link;caméra;
+StartupNotify=true

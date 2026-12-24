@@ -7,13 +7,15 @@ use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use tapo_stream::{AccountSecret, Login, Resolution};
+use tapo_stream::cloud::{Account, Cloud, CloudError, CodeSource, PendingSignIn, SignIn};
+use tapo_stream::{AccountSecret, Login, Proof, Resolution};
 
+use crate::country;
 use crate::i18n::tr;
 use crate::player::{Event, Failure, Outputs, Player, Request, parse_address};
 use crate::recording::{Recording, new_file};
 use crate::secret;
-use crate::settings::Settings;
+use crate::settings::{self, Settings};
 
 const SIGN_IN_PAGE: &str = "sign-in";
 const STATUS_PAGE: &str = "status";
@@ -36,6 +38,8 @@ struct Window {
     account: RefCell<Option<AccountSecret>>,
     /// Whether `account` still has to prove itself before going to the keyring.
     is_new_account: Cell<bool>,
+    /// A cloud sign-in waiting for its code.
+    pending: RefCell<Option<Pending>>,
     player: RefCell<Option<Player>>,
     /// Tells the messages of the current live view from those of an earlier one.
     generation: Cell<u32>,
@@ -43,8 +47,21 @@ struct Window {
     recording_since: Cell<Option<Instant>>,
 }
 
+struct Pending {
+    cloud: Cloud,
+    sign_in: PendingSignIn,
+    password: String,
+}
+
+enum CloudAnswer {
+    Account(AccountSecret),
+    CodeNeeded(Box<Pending>),
+}
+
 struct SignInPage {
     page: adw::StatusPage,
+    email: adw::EntryRow,
+    code: adw::EntryRow,
     password: adw::PasswordEntryRow,
     address: adw::EntryRow,
     button: gtk::Button,
@@ -119,7 +136,7 @@ impl Window {
         toasts.set_child(Some(&bars));
         let window = adw::ApplicationWindow::builder()
             .application(application)
-            .title(tr("Henhouse"))
+            .title("Judas")
             .default_width(1024)
             .default_height(640)
             .width_request(420)
@@ -139,6 +156,7 @@ impl Window {
             settings: RefCell::new(settings),
             account: RefCell::default(),
             is_new_account: Cell::default(),
+            pending: RefCell::default(),
             player: RefCell::default(),
             generation: Cell::default(),
             playing_since: Cell::default(),
@@ -153,6 +171,10 @@ impl Window {
         self.sign_in
             .password
             .connect_entry_activated(move |_| this.sign_in());
+        for row in [&self.sign_in.email, &self.sign_in.code] {
+            let this = self.clone();
+            row.connect_entry_activated(move |_| this.sign_in());
+        }
         let this = self.clone();
         self.status.button.connect_clicked(move |_| this.watch());
 
@@ -256,12 +278,14 @@ impl Window {
     fn ask_for_password(&self, problem: Option<(&str, &str)>) {
         let (title, description) = problem.unwrap_or((
             tr("Sign in to the camera"),
-            tr("Use the password of your TP-Link account, the one of the Tapo app. Only its fingerprint is kept, in the system keyring."),
+            tr("Use the email address and password of your Tapo app. Only fingerprints are kept, in the system keyring."),
         ));
         self.sign_in.page.set_title(title);
         self.sign_in.page.set_description(Some(description));
+        self.pending.replace(None);
+        self.sign_in.ask_for_code(false);
         self.show_page(SIGN_IN_PAGE);
-        self.sign_in.password.grab_focus();
+        self.sign_in.email.grab_focus();
     }
 
     fn sign_in(self: &Rc<Self>) {
@@ -273,7 +297,28 @@ impl Window {
             };
             self.change_settings(|settings| settings.address = Some(address));
         }
-        let password = self.sign_in.password.text();
+        if let Some(pending) = self.pending.take() {
+            let code = self.sign_in.code.text().trim().to_owned();
+            if code.is_empty() {
+                self.pending.replace(Some(pending));
+            } else {
+                self.ask_cloud(move || confirm(&pending, &code));
+            }
+            return;
+        }
+        let email = self.sign_in.email.text().trim().to_owned();
+        let password = self.sign_in.password.text().to_string();
+        if !email.is_empty() && !password.is_empty() {
+            let Some(keys) = settings::app_keys() else {
+                let path = settings::app_keys_path();
+                self.notify(&format!("{} {}", tr("Missing file:"), path.display()));
+                return;
+            };
+            let cloud = Cloud::new(keys, self.terminal(), country::current());
+            self.ask_cloud(move || sign_in(cloud, &email, password));
+            return;
+        }
+        // Without an email address, the password alone goes straight to the camera.
         if !password.is_empty() {
             self.account
                 .replace(Some(AccountSecret::from_password(&password)));
@@ -282,6 +327,69 @@ impl Window {
         if self.account.borrow().is_some() {
             self.watch();
         }
+    }
+
+    fn terminal(&self) -> String {
+        let known = self.settings.borrow().terminal.clone();
+        known.unwrap_or_else(|| {
+            let terminal = Cloud::new_terminal();
+            self.change_settings(|settings| settings.terminal = Some(terminal.clone()));
+            terminal
+        })
+    }
+
+    fn ask_cloud(
+        self: &Rc<Self>,
+        request: impl FnOnce() -> Result<CloudAnswer, CloudError> + Send + 'static,
+    ) {
+        self.stop();
+        self.status.show(tr("Signing in to TP-Link…"), "", true);
+        self.show_page(STATUS_PAGE);
+        let generation = self.generation.get();
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let answer = gio::spawn_blocking(request).await;
+            if this.generation.get() != generation {
+                return;
+            }
+            match answer {
+                Ok(Ok(CloudAnswer::Account(account))) => {
+                    this.account.replace(Some(account));
+                    this.is_new_account.set(true);
+                    this.watch();
+                }
+                Ok(Ok(CloudAnswer::CodeNeeded(pending))) => this.ask_for_code(*pending),
+                Ok(Err(error)) => this.show_cloud_error(&error),
+                Err(_) => this.ask_for_password(None),
+            }
+        });
+    }
+
+    fn ask_for_code(&self, pending: Pending) {
+        let page = &self.sign_in.page;
+        page.set_title(tr("Verification code"));
+        page.set_description(Some(match pending.sign_in.source {
+            CodeSource::TapoApp => tr("TP-Link sent a code to the Tapo app on your phone."),
+            CodeSource::Email => tr("TP-Link sent you a code by email."),
+            CodeSource::Phone => tr("TP-Link sent you a code by text message."),
+            CodeSource::Authenticator => tr("Open your authenticator app to get the code."),
+        }));
+        self.pending.replace(Some(pending));
+        self.sign_in.ask_for_code(true);
+        self.show_page(SIGN_IN_PAGE);
+        self.sign_in.code.grab_focus();
+    }
+
+    fn show_cloud_error(&self, error: &CloudError) {
+        let details = error.to_string();
+        let description = match error {
+            CloudError::UnknownAccount => tr("TP-Link does not know this email address."),
+            CloudError::WrongPassword => tr("Check the email address and the password."),
+            CloudError::Locked => tr("Too many attempts: the account is locked for a while."),
+            _ => &details,
+        };
+        let description = glib::markup_escape_text(description);
+        self.ask_for_password(Some((tr("TP-Link refused the sign-in"), &description)));
     }
 
     fn watch(self: &Rc<Self>) {
@@ -338,10 +446,10 @@ impl Window {
                 self.status.show_waiting(tr("Looking for the camera…"));
                 self.show_page(STATUS_PAGE);
             }
-            Event::Connected(address) => {
+            Event::Connected(address, proof) => {
                 self.status.show_waiting(tr("Waiting for the picture…"));
                 self.change_settings(|settings| settings.address = Some(address));
-                self.keep_account();
+                self.keep_account(proof);
             }
             Event::Ended(failure) => {
                 self.stop();
@@ -363,7 +471,7 @@ impl Window {
             Some(Failure::Rejected) => {
                 self.ask_for_password(Some((
                     tr("The camera refused this password"),
-                    tr("Check the password. If it is right, turn on “Third-Party Compatibility” in the Tapo app: Me, Third-Party Services."),
+                    tr("Sign in with your email address too. Without it, the camera needs “Third-Party Compatibility”, in the Tapo app: Me, Third-Party Services."),
                 )));
                 return;
             }
@@ -380,10 +488,14 @@ impl Window {
     }
 
     /// Stores an account the camera has just accepted.
-    fn keep_account(self: &Rc<Self>) {
+    fn keep_account(self: &Rc<Self>, proof: Proof) {
         if !self.is_new_account.replace(false) {
             return;
         }
+        self.notify(match proof {
+            Proof::Token => tr("Opened with the camera's access token"),
+            Proof::Password => tr("Opened with the account password"),
+        });
         self.sign_in.password.set_text("");
         let Some(account) = self.account.borrow().clone() else {
             return;
@@ -532,6 +644,36 @@ impl Window {
     }
 }
 
+fn sign_in(cloud: Cloud, email: &str, password: String) -> Result<CloudAnswer, CloudError> {
+    match cloud.sign_in(email, &password)? {
+        SignIn::Done(account) => find_tokens(&cloud, &account, &password),
+        SignIn::CodeNeeded(sign_in) => Ok(CloudAnswer::CodeNeeded(Box::new(Pending {
+            cloud,
+            sign_in,
+            password,
+        }))),
+    }
+}
+
+fn confirm(pending: &Pending, code: &str) -> Result<CloudAnswer, CloudError> {
+    let account = pending.cloud.confirm(&pending.sign_in, code)?;
+    find_tokens(&pending.cloud, &account, &pending.password)
+}
+
+fn find_tokens(
+    cloud: &Cloud,
+    account: &Account,
+    password: &str,
+) -> Result<CloudAnswer, CloudError> {
+    let cameras = cloud.cameras(account)?;
+    let tokens = cameras
+        .iter()
+        .filter_map(|camera| camera.local_token.as_deref());
+    Ok(CloudAnswer::Account(
+        AccountSecret::from_password(password).with_tokens(tokens),
+    ))
+}
+
 fn open_file(window: &adw::ApplicationWindow, path: &Path) {
     gtk::FileLauncher::new(Some(&gio::File::for_path(path))).launch(
         Some(window),
@@ -545,7 +687,25 @@ fn open_file(window: &adw::ApplicationWindow, path: &Path) {
 }
 
 impl SignInPage {
+    /// Shows either the code or the account fields.
+    fn ask_for_code(&self, asks: bool) {
+        self.code.set_text("");
+        self.code.set_visible(asks);
+        self.email.set_visible(!asks);
+        self.password.set_visible(!asks);
+        self.address.set_visible(!asks);
+    }
+
     fn new() -> Self {
+        let email = adw::EntryRow::builder()
+            .title(tr("TP-Link account email"))
+            .input_purpose(gtk::InputPurpose::Email)
+            .build();
+        let code = adw::EntryRow::builder()
+            .title(tr("Verification code"))
+            .input_purpose(gtk::InputPurpose::Digits)
+            .visible(false)
+            .build();
         let password = adw::PasswordEntryRow::builder()
             .title(tr("TP-Link account password"))
             .build();
@@ -556,6 +716,8 @@ impl SignInPage {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
             .build();
+        fields.append(&code);
+        fields.append(&email);
         fields.append(&password);
         fields.append(&address);
         let button = pill_button(tr("Watch"));
@@ -572,6 +734,8 @@ impl SignInPage {
             .build();
         Self {
             page,
+            email,
+            code,
             password,
             address,
             button,

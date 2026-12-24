@@ -5,11 +5,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use md5::{Digest as _, Md5};
 use sha2::Sha256;
 
-/// The TP-Link account password in the hashed forms cameras accept; never the password itself.
+/// What opens the cameras of a TP-Link account, in the hashed forms they accept: the account
+/// password and the access tokens of the cameras; never the password or a token itself.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AccountSecret {
     sha256: String,
     md5: String,
+    tokens: Vec<String>,
 }
 
 impl AccountSecret {
@@ -17,24 +19,52 @@ impl AccountSecret {
         Self {
             sha256: hex_upper(&Sha256::digest(password.as_bytes())),
             md5: hex_upper(&Md5::digest(password.as_bytes())),
+            tokens: Vec::new(),
         }
+    }
+
+    /// Adds the access tokens TP-Link's cloud gave for the cameras of the account.
+    pub fn with_tokens<'a>(mut self, tokens: impl IntoIterator<Item = &'a str>) -> Self {
+        let hashes = tokens
+            .into_iter()
+            .map(|token| hex_upper(&Sha256::digest(token.as_bytes())));
+        self.tokens.extend(hashes);
+        self
     }
 
     /// The form to put in a keyring; read back with [`AccountSecret::parse`].
     pub fn serialize(&self) -> String {
-        format!("{}:{}", self.sha256, self.md5)
+        [&self.sha256, &self.md5]
+            .into_iter()
+            .chain(&self.tokens)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(":")
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        let (sha256, md5) = text.split_once(':')?;
+        let mut parts = text.split(':');
+        let (sha256, md5) = (parts.next()?, parts.next()?);
+        let tokens: Vec<_> = parts.map(str::to_owned).collect();
         let is_hex = |value: &str, length: usize| {
             value.len() == length && value.bytes().all(|byte| byte.is_ascii_hexdigit())
         };
-        (is_hex(sha256, 64) && is_hex(md5, 32)).then(|| Self {
+        let are_hashes =
+            is_hex(sha256, 64) && is_hex(md5, 32) && tokens.iter().all(|token| is_hex(token, 64));
+        are_hashes.then(|| Self {
             sha256: sha256.to_owned(),
             md5: md5.to_owned(),
+            tokens,
         })
     }
+}
+
+/// What a camera accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Proof {
+    Password,
+    /// The access token of the camera, which needs no third-party compatibility.
+    Token,
 }
 
 /// How to sign in to the camera.
@@ -52,24 +82,31 @@ pub enum Login {
 pub(crate) struct Credentials {
     pub username: String,
     pub password: String,
+    pub proof: Proof,
 }
 
 impl Login {
     /// The credentials to try, in order, for a camera that sent `challenge`.
     pub(crate) fn candidates(&self, challenge: &str) -> Vec<Credentials> {
-        let admin = |password: &str| Credentials {
+        let admin = |password: &str, proof| Credentials {
             username: "admin".to_owned(),
             password: password.to_owned(),
+            proof,
         };
         match self {
             // Some firmware announces SHA-256 and only accepts MD5.
             Self::Account(secret) if challenge.contains(r#"encrypt_type="3""#) => {
-                vec![admin(&secret.sha256), admin(&secret.md5)]
+                // Tokens first, like the Tapo app.
+                let tokens = secret.tokens.iter().map(|token| admin(token, Proof::Token));
+                tokens
+                    .chain([&secret.sha256, &secret.md5].map(|hash| admin(hash, Proof::Password)))
+                    .collect()
             }
-            Self::Account(secret) => vec![admin(&secret.md5)],
+            Self::Account(secret) => vec![admin(&secret.md5, Proof::Password)],
             Self::Raw { username, password } => vec![Credentials {
                 username: username.clone(),
                 password: password.clone(),
+                proof: Proof::Password,
             }],
         }
     }
@@ -167,6 +204,7 @@ mod tests {
         let credentials = Credentials {
             username: "Mufasa".to_owned(),
             password: "Circle Of Life".to_owned(),
+            proof: Proof::Password,
         };
         let header = authorization(
             challenge,
@@ -199,6 +237,8 @@ mod tests {
     #[test]
     fn a_secret_survives_the_keyring() {
         let secret = AccountSecret::from_password("poule");
+        assert!(AccountSecret::parse(&secret.serialize()) == Some(secret.clone()));
+        let secret = secret.with_tokens(["jeton"]);
         assert!(AccountSecret::parse(&secret.serialize()) == Some(secret));
         assert!(AccountSecret::parse("poule").is_none());
     }

@@ -8,7 +8,7 @@ use aes::Aes128;
 use cipher::block_padding::Pkcs7;
 use cipher::{BlockDecryptMut, KeyIvInit};
 
-use crate::auth::{self, Credentials, Login, MediaKeys};
+use crate::auth::{self, Credentials, Login, MediaKeys, Proof};
 use crate::error::StreamError;
 
 pub const STREAM_PORT: u16 = 8800;
@@ -38,6 +38,7 @@ impl Resolution {
 pub struct Session {
     reader: BufReader<TcpStream>,
     keys: MediaKeys,
+    proof: Proof,
 }
 
 /// Ends a [`Session`] that another thread is reading.
@@ -97,6 +98,7 @@ impl Session {
                 return Ok(Self {
                     reader: connection.reader,
                     keys,
+                    proof: credentials.proof,
                 });
             }
             attempt += 1;
@@ -104,6 +106,11 @@ impl Session {
                 return Err(StreamError::Rejected);
             }
         }
+    }
+
+    /// What the camera accepted.
+    pub fn proof(&self) -> Proof {
+        self.proof
     }
 
     pub fn stopper(&self) -> io::Result<Stopper> {
