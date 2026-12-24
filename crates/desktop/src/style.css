@@ -1,0 +1,15 @@
+.video {
+  background-color: black;
+}
+
+.recording {
+  color: var(--error-color);
+}
+
+.elapsed {
+  padding: 4px 10px;
+  border-radius: 99px;
+  color: white;
+  background-color: rgba(192, 28, 40, 0.85);
+  font-feature-settings: "tnum";
+}
