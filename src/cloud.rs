@@ -33,6 +33,15 @@ const WRONG_SERVER: i64 = -20212;
 const UNKNOWN_ACCOUNT: i64 = -20600;
 const WRONG_PASSWORD: i64 = -20601;
 const LOCKED: i64 = -20661;
+const EXPIRED: [i64; 2] = [-20651, -20675];
+
+/// The notifications that can come from an animal; a hen may well pass for a person.
+const MOVEMENTS: [(&str, MovementKind); 3] = [
+    ("Motion", MovementKind::Unknown),
+    ("PetDetected", MovementKind::Pet),
+    ("PersonDetected", MovementKind::Person),
+];
+const MOVEMENTS_PER_PAGE: usize = 50;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CloudError {
@@ -42,6 +51,8 @@ pub enum CloudError {
     WrongPassword,
     #[error("the account is locked for now, after too many attempts")]
     Locked,
+    #[error("the session with TP-Link is over")]
+    Expired,
     #[error("TP-Link refused the request: {message} ({code})")]
     Refused { code: i64, message: String },
     #[error("unexpected answer from TP-Link: {0}")]
@@ -123,6 +134,39 @@ pub enum SignIn {
 pub struct Account {
     server: String,
     token: String,
+}
+
+impl Account {
+    /// The form to put in a keyring; whoever has it can use the account until TP-Link ends the
+    /// session.
+    pub fn serialize(&self) -> String {
+        json!({ "server": self.server, "token": self.token }).to_string()
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let account: Value = serde_json::from_str(text).ok()?;
+        Some(Self {
+            server: self::text(&account, "server")?,
+            token: self::text(&account, "token")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovementKind {
+    Unknown,
+    Pet,
+    Person,
+}
+
+/// Something a camera of the account noticed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Movement {
+    /// In milliseconds since 1970.
+    pub time: i64,
+    pub kind: MovementKind,
+    /// What the Tapo app would display.
+    pub title: String,
 }
 
 /// A sign-in waiting for the code that was just sent.
@@ -306,6 +350,43 @@ impl Cloud {
         Ok(cameras)
     }
 
+    /// What the cameras noticed after `since`, in milliseconds since 1970, oldest first. Only
+    /// what the Tapo app is set to notify about is there.
+    pub fn movements(&self, account: &Account, since: i64) -> Result<Vec<Movement>, CloudError> {
+        let mut movements = Vec::new();
+        let mut index = 0;
+        for _ in 0..MAX_PAGES {
+            let result = self.account_request(
+                &account.server,
+                "common/getAppNotificationByPage",
+                Some(&account.token),
+                &json!({
+                    "appType": APP_TYPE,
+                    "contentVersion": 3,
+                    "deviceToken": "",
+                    "direction": "ASC",
+                    "index": index,
+                    "indexTime": since,
+                    "limit": MOVEMENTS_PER_PAGE,
+                    "locale": "en_US",
+                    "mobileType": "ANDROID",
+                    "msgTypes": MOVEMENTS.map(|(name, _)| name),
+                    "terminalUUID": self.terminal,
+                }),
+            )?;
+            let page = result["notifications"].as_array();
+            let page = page.map(Vec::as_slice).unwrap_or_default();
+            movements.extend(page.iter().filter_map(movement));
+            index += page.len();
+            if page.is_empty() || result["hasNextPage"] != true {
+                break;
+            }
+        }
+        movements.retain(|movement| movement.time > since);
+        movements.sort_by_key(|movement| movement.time);
+        Ok(movements)
+    }
+
     fn devices(&self, server: &str, token: &str, page: usize) -> Result<Value, CloudError> {
         let response = self
             .agent
@@ -442,6 +523,7 @@ fn refusal(code: i64, answer: &Value) -> CloudError {
         UNKNOWN_ACCOUNT => CloudError::UnknownAccount,
         WRONG_PASSWORD => CloudError::WrongPassword,
         LOCKED => CloudError::Locked,
+        code if EXPIRED.contains(&code) => CloudError::Expired,
         code => CloudError::Refused {
             code,
             message: ["msg", "message"]
@@ -467,6 +549,16 @@ fn camera(device: &Value) -> Option<CloudCamera> {
             .find_map(|name| text(device, name))
             .unwrap_or_default(),
         local_token: text(device, "localAccessToken"),
+    })
+}
+
+fn movement(notification: &Value) -> Option<Movement> {
+    let name = notification["msgType"].as_str()?;
+    let (_, kind) = MOVEMENTS.into_iter().find(|(known, _)| *known == name)?;
+    Some(Movement {
+        time: notification["time"].as_i64()?,
+        kind,
+        title: text(notification, "title").unwrap_or_default(),
     })
 }
 

@@ -28,8 +28,8 @@ pub fn tr(english: &'static str) -> &'static str {
 const FRENCH: &[(&str, &str)] = &[
     ("Sign in to the camera", "Connexion à la caméra"),
     (
-        "Use the email address and password of your Tapo app. Only fingerprints are kept, in the system keyring.",
-        "Utilise l'e-mail et le mot de passe de ton app Tapo. Seules des empreintes sont gardées, dans le trousseau du système.",
+        "Use the email address and password of your Tapo app. The password itself is not kept: only its fingerprints and the TP-Link session are, in the system keyring.",
+        "Utilise l'e-mail et le mot de passe de ton app Tapo. Le mot de passe lui-même n'est pas gardé : seules ses empreintes et la session TP-Link le sont, dans le trousseau du système.",
     ),
     ("TP-Link account email", "E-mail du compte TP-Link"),
     (
@@ -40,6 +40,13 @@ const FRENCH: &[(&str, &str)] = &[
         "TP-Link gave no access token: opened with the account password",
         "TP-Link n'a pas donné de jeton : ouvert avec le mot de passe du compte",
     ),
+    (
+        "Sign in with your email address again to receive the camera's events",
+        "Reconnecte-toi avec ton e-mail pour recevoir les événements de la caméra",
+    ),
+    ("Movement", "Mouvement"),
+    ("Animal", "Animal"),
+    ("Person", "Personne"),
     ("Verification code", "Code de vérification"),
     ("Signing in to TP-Link…", "Connexion à TP-Link…"),
     ("Missing file:", "Fichier manquant :"),

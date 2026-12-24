@@ -47,7 +47,10 @@ header (`AccessKey=…, Signature=…`), then for what it is created with.
 Compatibility*, in the Tapo app under Me › Third-Party Services. It is the password of the TP-Link
 account; there is no user name to give.
 
-The app keeps only hashes of the password and tokens, in the desktop keyring. Those hashes open the
+**Movements**: while the app is open and signed in with an email, it asks TP-Link's cloud every 30
+seconds what the cameras noticed, and shows it. This has not been tried with a real account yet.
+
+The app keeps only hashes of the password, tokens and the TP-Link session, in the desktop keyring. Those hashes open the
 cameras, so they are as private as the password. The password itself goes to TP-Link when signing in
 with an email address, as it does from the Tapo app.
 

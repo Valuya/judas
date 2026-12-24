@@ -2,6 +2,7 @@
 
 mod country;
 mod decoder;
+mod events;
 mod i18n;
 mod player;
 mod recording;
