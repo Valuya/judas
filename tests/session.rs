@@ -11,7 +11,7 @@ use cipher::block_padding::Pkcs7;
 use cipher::{BlockEncryptMut, KeyIvInit};
 use md5::{Digest, Md5};
 use sha2::Sha256;
-use tapo_stream::{AccountSecret, Login, Resolution, Session, StreamError};
+use tapo_stream::{AccountSecret, Login, Proof, Resolution, Session, StreamError};
 
 const PASSWORD: &str = "cocotte";
 const DIGEST_NONCE: &str = "aabbccdd11223344";
@@ -183,6 +183,19 @@ fn falls_back_to_the_md5_hash() {
         open(camera, PASSWORD).unwrap().next_media().unwrap(),
         b"poule"
     );
+}
+
+#[test]
+fn signs_in_with_the_token_and_falls_back_to_the_password() {
+    let secret = AccountSecret::from_password(PASSWORD).with_tokens(["jeton"]);
+    for (accepted, proof) in [("jeton", Proof::Token), (PASSWORD, Proof::Password)] {
+        let accepted = format!("{:X}", Sha256::digest(accepted));
+        let camera = camera(accepted, vec![media(Some(true), b"poule")]);
+        let login = Login::Account(secret.clone());
+        let mut session = Session::open(camera, &login, Resolution::High, 0).unwrap();
+        assert_eq!(session.proof(), proof);
+        assert_eq!(session.next_media().unwrap(), b"poule");
+    }
 }
 
 #[test]

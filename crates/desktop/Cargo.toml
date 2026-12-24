@@ -1,6 +1,6 @@
 [package]
-name = "poulailler"
-description = "Watch the henhouse camera from the desktop"
+name = "judas"
+description = "Watch a Tapo camera from the desktop"
 version.workspace = true
 edition.workspace = true
 

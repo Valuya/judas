@@ -18,7 +18,7 @@ Without --password, the TP-Link account password is read from standard input.
   --username <s>          send this username and the password as they are
   --resolution <HD|VGA>   default HD
   --channel <n>           default 0
-  --out <path>            output file, or - for standard output (default poulailler.ts)
+  --out <path>            output file, or - for standard output (default judas.ts)
   --seconds <n>           stop after n seconds
   --find                  only list the cameras of the local network";
 
@@ -94,7 +94,7 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Option<Options>,
         password: None,
         resolution: Resolution::High,
         channel: 0,
-        output: "poulailler.ts".to_owned(),
+        output: "judas.ts".to_owned(),
         duration: None,
         only_find: false,
     };

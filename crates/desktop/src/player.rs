@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 use gtk::gdk;
 use tapo_stream::{
-    AudioExtractor, Login, Resolution, STREAM_PORT, Session, Stopper, StreamError, discovery,
+    AudioExtractor, Login, Proof, Resolution, STREAM_PORT, Session, Stopper, StreamError, discovery,
 };
 
 use crate::decoder::Decoder;
@@ -25,7 +25,7 @@ const SEARCH_PAUSE: Duration = Duration::from_millis(500);
 
 pub enum Event {
     Searching,
-    Connected(SocketAddr),
+    Connected(SocketAddr, Proof),
     RecordingSaved(PathBuf),
     RecordingFailed(String),
     /// The live view ended; without a reason when it was asked to.
@@ -163,7 +163,7 @@ impl Worker {
                     Ok(session) => {
                         *lock(&self.shared.stopper) = session.stopper().ok();
                         self.address = Some(address);
-                        self.send(Event::Connected(address));
+                        self.send(Event::Connected(address, session.proof()));
                         return Ok(Some(session));
                     }
                     Err(StreamError::Rejected) => return Err(Failure::Rejected),

@@ -4,12 +4,13 @@
 //! as a two-way multipart channel whose media parts are MPEG-TS, usually AES-128-CBC encrypted.
 
 mod auth;
+pub mod cloud;
 pub mod discovery;
 mod error;
 mod session;
 mod transport_stream;
 
-pub use auth::{AccountSecret, Login};
+pub use auth::{AccountSecret, Login, Proof};
 pub use error::StreamError;
 pub use session::{Resolution, STREAM_PORT, Session, Stopper};
 pub use transport_stream::{AudioExtractor, starts_with_key_frame};

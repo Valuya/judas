@@ -2,7 +2,7 @@
 
 use tapo_stream::AccountSecret;
 
-const SERVICE: &str = "be.valuya.Poulailler";
+const SERVICE: &str = "be.valuya.Judas";
 const ACCOUNT: &str = "tp-link-account";
 
 fn entry() -> keyring::Result<keyring::Entry> {
