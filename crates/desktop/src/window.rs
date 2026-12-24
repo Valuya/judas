@@ -38,6 +38,8 @@ struct Window {
     account: RefCell<Option<AccountSecret>>,
     /// Whether `account` still has to prove itself before going to the keyring.
     is_new_account: Cell<bool>,
+    /// Whether `account` comes from TP-Link's cloud rather than from the password alone.
+    is_from_cloud: Cell<bool>,
     /// A cloud sign-in waiting for its code.
     pending: RefCell<Option<Pending>>,
     player: RefCell<Option<Player>>,
@@ -156,6 +158,7 @@ impl Window {
             settings: RefCell::new(settings),
             account: RefCell::default(),
             is_new_account: Cell::default(),
+            is_from_cloud: Cell::default(),
             pending: RefCell::default(),
             player: RefCell::default(),
             generation: Cell::default(),
@@ -308,6 +311,10 @@ impl Window {
         }
         let email = self.sign_in.email.text().trim().to_owned();
         let password = self.sign_in.password.text().to_string();
+        if !email.is_empty() && !is_email(&email) {
+            self.notify(tr("This is not an email address"));
+            return;
+        }
         if !email.is_empty() && !password.is_empty() {
             let Some(keys) = settings::app_keys() else {
                 let path = settings::app_keys_path();
@@ -323,6 +330,7 @@ impl Window {
             self.account
                 .replace(Some(AccountSecret::from_password(&password)));
             self.is_new_account.set(true);
+            self.is_from_cloud.set(false);
         }
         if self.account.borrow().is_some() {
             self.watch();
@@ -356,6 +364,7 @@ impl Window {
                 Ok(Ok(CloudAnswer::Account(account))) => {
                     this.account.replace(Some(account));
                     this.is_new_account.set(true);
+                    this.is_from_cloud.set(true);
                     this.watch();
                 }
                 Ok(Ok(CloudAnswer::CodeNeeded(pending))) => this.ask_for_code(*pending),
@@ -492,8 +501,16 @@ impl Window {
         if !self.is_new_account.replace(false) {
             return;
         }
+        let has_tokens = self
+            .account
+            .borrow()
+            .as_ref()
+            .is_some_and(AccountSecret::has_tokens);
         self.notify(match proof {
             Proof::Token => tr("Opened with the camera's access token"),
+            Proof::Password if self.is_from_cloud.get() && !has_tokens => {
+                tr("TP-Link gave no access token: opened with the account password")
+            }
             Proof::Password => tr("Opened with the account password"),
         });
         self.sign_in.password.set_text("");
@@ -644,6 +661,15 @@ impl Window {
     }
 }
 
+/// Catches typing mistakes; TP-Link decides on the rest.
+fn is_email(text: &str) -> bool {
+    text.is_ascii()
+        && !text.contains(char::is_whitespace)
+        && text
+            .split_once('@')
+            .is_some_and(|(name, domain)| !name.is_empty() && domain.contains('.'))
+}
+
 fn sign_in(cloud: Cloud, email: &str, password: String) -> Result<CloudAnswer, CloudError> {
     match cloud.sign_in(email, &password)? {
         SignIn::Done(account) => find_tokens(&cloud, &account, &password),
@@ -666,6 +692,10 @@ fn find_tokens(
     password: &str,
 ) -> Result<CloudAnswer, CloudError> {
     let cameras = cloud.cameras(account)?;
+    for camera in &cameras {
+        let has_token = camera.local_token.is_some();
+        eprintln!("TP-Link camera {}: access token {has_token}", camera.model);
+    }
     let tokens = cameras
         .iter()
         .filter_map(|camera| camera.local_token.as_deref());
@@ -857,4 +887,22 @@ fn pill_button(label: &str) -> gtk::Button {
         .halign(gtk::Align::Center)
         .css_classes(["pill", "suggested-action"])
         .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_an_email_address_from_a_typing_mistake() {
+        assert!(is_email("poule@example.com"));
+        for wrong in [
+            "pouleéexample.com",
+            "poule@",
+            "@example.com",
+            "poule @example.com",
+        ] {
+            assert!(!is_email(wrong), "{wrong}");
+        }
+    }
 }

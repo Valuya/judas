@@ -32,6 +32,10 @@ impl AccountSecret {
         self
     }
 
+    pub fn has_tokens(&self) -> bool {
+        !self.tokens.is_empty()
+    }
+
     /// The form to put in a keyring; read back with [`AccountSecret::parse`].
     pub fn serialize(&self) -> String {
         [&self.sha256, &self.md5]

@@ -32,6 +32,14 @@ const FRENCH: &[(&str, &str)] = &[
         "Utilise l'e-mail et le mot de passe de ton app Tapo. Seules des empreintes sont gardées, dans le trousseau du système.",
     ),
     ("TP-Link account email", "E-mail du compte TP-Link"),
+    (
+        "This is not an email address",
+        "Ce n'est pas une adresse e-mail",
+    ),
+    (
+        "TP-Link gave no access token: opened with the account password",
+        "TP-Link n'a pas donné de jeton : ouvert avec le mot de passe du compte",
+    ),
     ("Verification code", "Code de vérification"),
     ("Signing in to TP-Link…", "Connexion à TP-Link…"),
     ("Missing file:", "Fichier manquant :"),
