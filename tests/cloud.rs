@@ -7,7 +7,7 @@ use std::net::{TcpListener, TcpStream};
 use std::thread;
 
 use serde_json::{Value, json};
-use tapo_stream::cloud::{AppKeys, Cloud, CloudError, CodeSource, SignIn};
+use tapo_stream::cloud::{Account, AppKeys, Cloud, CloudError, CodeSource, MovementKind, SignIn};
 
 /// Starts a server where `answer` gets the request line, the headers and the body.
 fn cloud(answer: impl Fn(&str, &str, &Value, &str) -> Value + Send + 'static) -> Cloud {
@@ -165,6 +165,52 @@ fn tells_a_wrong_password_from_an_unknown_account() {
         matches!(error, Some(CloudError::UnknownAccount)),
         "{error:?}"
     );
+}
+
+fn known_account(cloud: &Cloud) -> Account {
+    let text = json!({ "server": cloud.address(), "token": "laissez-passer" }).to_string();
+    let account = Account::parse(&text).unwrap();
+    // What the keyring gives back is the same account.
+    Account::parse(&account.serialize()).unwrap()
+}
+
+#[test]
+fn lists_the_new_movements_of_every_page() {
+    let cloud = cloud(|line, _, body, _| {
+        assert!(line.contains("getAppNotificationByPage"), "{line}");
+        assert!(line.contains("token=laissez-passer"), "{line}");
+        assert_eq!(body["indexTime"], 1000);
+        if body["index"] == 0 {
+            success(json!({ "total": 4, "hasNextPage": true, "notifications": [
+                { "msgType": "PetDetected", "time": 3000, "title": "Poulailler" },
+                { "msgType": "Motion", "time": 1000, "title": "already known" },
+                { "msgType": "marketPromotion", "time": 2500, "title": "-20 %" },
+            ]}))
+        } else {
+            assert_eq!(body["index"], 3);
+            success(json!({ "total": 4, "hasNextPage": false, "notifications": [
+                { "msgType": "Motion", "time": 2000, "title": "Poulailler" },
+            ]}))
+        }
+    });
+    let movements = cloud.movements(&known_account(&cloud), 1000).unwrap();
+    let seen: Vec<_> = movements.iter().map(|it| (it.time, it.kind)).collect();
+    assert_eq!(
+        seen,
+        [(2000, MovementKind::Unknown), (3000, MovementKind::Pet)]
+    );
+    assert_eq!(movements[0].title, "Poulailler");
+}
+
+#[test]
+fn accepts_a_quiet_day_and_notices_the_end_of_the_session() {
+    let quiet = cloud(|_, _, _, _| success(json!({ "total": 0 })));
+    let movements = quiet.movements(&known_account(&quiet), 0).unwrap();
+    assert!(movements.is_empty());
+
+    let over = cloud(|_, _, _, _| json!({ "error_code": -20651, "msg": "Token expired" }));
+    let error = over.movements(&known_account(&over), 0).err();
+    assert!(matches!(error, Some(CloudError::Expired)), "{error:?}");
 }
 
 /// Reaches TP-Link: `JUDAS_APP_KEYS=<file> cargo test --test cloud -- --ignored`.

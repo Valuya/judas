@@ -1,16 +1,20 @@
 //! The window: sign-in, waiting and live view, one at a time.
 
 use std::cell::{Cell, RefCell};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use tapo_stream::cloud::{Account, Cloud, CloudError, CodeSource, PendingSignIn, SignIn};
+use tapo_stream::cloud::{
+    Account, Cloud, CloudError, CodeSource, Movement, MovementKind, PendingSignIn, SignIn,
+};
 use tapo_stream::{AccountSecret, Login, Proof, Resolution};
 
 use crate::country;
+use crate::events;
 use crate::i18n::tr;
 use crate::player::{Event, Failure, Outputs, Player, Request, parse_address};
 use crate::recording::{Recording, new_file};
@@ -41,10 +45,12 @@ struct Window {
     /// Whether `account` comes from TP-Link's cloud rather than from the password alone.
     is_from_cloud: Cell<bool>,
     /// A cloud sign-in waiting for its code.
-    pending: RefCell<Option<Pending>>,
+    pending: RefCell<Option<Box<Pending>>>,
     player: RefCell<Option<Player>>,
     /// Tells the messages of the current live view from those of an earlier one.
     generation: Cell<u32>,
+    /// Tells the current reader of events from an earlier one.
+    events_generation: Cell<u32>,
     playing_since: Cell<Option<Instant>>,
     recording_since: Cell<Option<Instant>>,
 }
@@ -56,8 +62,14 @@ struct Pending {
 }
 
 enum CloudAnswer {
-    Account(AccountSecret),
+    SignedIn(Box<SignedIn>),
     CodeNeeded(Box<Pending>),
+}
+
+struct SignedIn {
+    secret: AccountSecret,
+    cloud: Cloud,
+    account: Account,
 }
 
 struct SignInPage {
@@ -89,6 +101,7 @@ pub fn present(application: &adw::Application) {
     window.connect_controls();
     window.add_actions(application);
     window.window.present();
+    window.resume_events();
     glib::spawn_future_local(async move {
         match gio::spawn_blocking(secret::load).await {
             Ok(Ok(Some(account))) => {
@@ -162,6 +175,7 @@ impl Window {
             pending: RefCell::default(),
             player: RefCell::default(),
             generation: Cell::default(),
+            events_generation: Cell::default(),
             playing_since: Cell::default(),
             recording_since: Cell::default(),
         }
@@ -281,7 +295,7 @@ impl Window {
     fn ask_for_password(&self, problem: Option<(&str, &str)>) {
         let (title, description) = problem.unwrap_or((
             tr("Sign in to the camera"),
-            tr("Use the email address and password of your Tapo app. Only fingerprints are kept, in the system keyring."),
+            tr("Use the email address and password of your Tapo app. The password itself is not kept: only its fingerprints and the TP-Link session are, in the system keyring."),
         ));
         self.sign_in.page.set_title(title);
         self.sign_in.page.set_description(Some(description));
@@ -305,7 +319,7 @@ impl Window {
             if code.is_empty() {
                 self.pending.replace(Some(pending));
             } else {
-                self.ask_cloud(move || confirm(&pending, &code));
+                self.ask_cloud(move || confirm(*pending, &code));
             }
             return;
         }
@@ -337,6 +351,73 @@ impl Window {
         }
     }
 
+    /// Goes on with the session of an earlier run.
+    fn resume_events(self: &Rc<Self>) {
+        let Some(keys) = settings::app_keys() else {
+            return;
+        };
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            if let Ok(Ok(Some(account))) = gio::spawn_blocking(secret::load_session).await {
+                let cloud = Cloud::new(keys, this.terminal(), country::current());
+                this.follow_events(cloud, account);
+            }
+        });
+    }
+
+    fn keep_session(self: &Rc<Self>, cloud: Cloud, account: Account) {
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let stored = gio::spawn_blocking(move || {
+                let stored = secret::store_session(&account);
+                (account, stored)
+            });
+            let Ok((account, stored)) = stored.await else {
+                return;
+            };
+            if stored.is_err() {
+                this.notify(tr("The keyring is not available"));
+            }
+            this.follow_events(cloud, account);
+        });
+    }
+
+    fn follow_events(self: &Rc<Self>, cloud: Cloud, account: Account) {
+        let generation = self.events_generation.get() + 1;
+        self.events_generation.set(generation);
+        let this = self.clone();
+        glib::spawn_future_local(events::follow(cloud, account, move |news| {
+            if this.events_generation.get() != generation {
+                return ControlFlow::Break(());
+            }
+            match news {
+                Ok(movement) => this.show_movement(&movement),
+                Err(CloudError::Expired) => {
+                    this.notify(tr(
+                        "Sign in with your email address again to receive the camera's events",
+                    ));
+                    return ControlFlow::Break(());
+                }
+                // The network may come back.
+                Err(error) => eprintln!("events: {error}"),
+            }
+            ControlFlow::Continue(())
+        }));
+    }
+
+    fn show_movement(&self, movement: &Movement) {
+        let what = match movement.kind {
+            MovementKind::Unknown => tr("Movement"),
+            MovementKind::Pet => tr("Animal"),
+            MovementKind::Person => tr("Person"),
+        };
+        let time = glib::DateTime::from_unix_local(movement.time / 1000)
+            .and_then(|time| time.format("%H:%M"))
+            .unwrap_or_default();
+        eprintln!("event: {:?} at {time}, {}", movement.kind, movement.title);
+        self.notify(&format!("{what}, {time}"));
+    }
+
     fn terminal(&self) -> String {
         let known = self.settings.borrow().terminal.clone();
         known.unwrap_or_else(|| {
@@ -361,20 +442,26 @@ impl Window {
                 return;
             }
             match answer {
-                Ok(Ok(CloudAnswer::Account(account))) => {
-                    this.account.replace(Some(account));
+                Ok(Ok(CloudAnswer::SignedIn(signed_in))) => {
+                    let SignedIn {
+                        secret,
+                        cloud,
+                        account,
+                    } = *signed_in;
+                    this.account.replace(Some(secret));
+                    this.keep_session(cloud, account);
                     this.is_new_account.set(true);
                     this.is_from_cloud.set(true);
                     this.watch();
                 }
-                Ok(Ok(CloudAnswer::CodeNeeded(pending))) => this.ask_for_code(*pending),
+                Ok(Ok(CloudAnswer::CodeNeeded(pending))) => this.ask_for_code(pending),
                 Ok(Err(error)) => this.show_cloud_error(&error),
                 Err(_) => this.ask_for_password(None),
             }
         });
     }
 
-    fn ask_for_code(&self, pending: Pending) {
+    fn ask_for_code(&self, pending: Box<Pending>) {
         let page = &self.sign_in.page;
         page.set_title(tr("Verification code"));
         page.set_description(Some(match pending.sign_in.source {
@@ -672,7 +759,7 @@ fn is_email(text: &str) -> bool {
 
 fn sign_in(cloud: Cloud, email: &str, password: String) -> Result<CloudAnswer, CloudError> {
     match cloud.sign_in(email, &password)? {
-        SignIn::Done(account) => find_tokens(&cloud, &account, &password),
+        SignIn::Done(account) => find_tokens(cloud, account, &password),
         SignIn::CodeNeeded(sign_in) => Ok(CloudAnswer::CodeNeeded(Box::new(Pending {
             cloud,
             sign_in,
@@ -681,17 +768,13 @@ fn sign_in(cloud: Cloud, email: &str, password: String) -> Result<CloudAnswer, C
     }
 }
 
-fn confirm(pending: &Pending, code: &str) -> Result<CloudAnswer, CloudError> {
+fn confirm(pending: Pending, code: &str) -> Result<CloudAnswer, CloudError> {
     let account = pending.cloud.confirm(&pending.sign_in, code)?;
-    find_tokens(&pending.cloud, &account, &pending.password)
+    find_tokens(pending.cloud, account, &pending.password)
 }
 
-fn find_tokens(
-    cloud: &Cloud,
-    account: &Account,
-    password: &str,
-) -> Result<CloudAnswer, CloudError> {
-    let cameras = cloud.cameras(account)?;
+fn find_tokens(cloud: Cloud, account: Account, password: &str) -> Result<CloudAnswer, CloudError> {
+    let cameras = cloud.cameras(&account)?;
     for camera in &cameras {
         let has_token = camera.local_token.is_some();
         eprintln!("TP-Link camera {}: access token {has_token}", camera.model);
@@ -699,9 +782,12 @@ fn find_tokens(
     let tokens = cameras
         .iter()
         .filter_map(|camera| camera.local_token.as_deref());
-    Ok(CloudAnswer::Account(
-        AccountSecret::from_password(password).with_tokens(tokens),
-    ))
+    let secret = AccountSecret::from_password(password).with_tokens(tokens);
+    Ok(CloudAnswer::SignedIn(Box::new(SignedIn {
+        secret,
+        cloud,
+        account,
+    })))
 }
 
 fn open_file(window: &adw::ApplicationWindow, path: &Path) {
