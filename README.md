@@ -48,7 +48,8 @@ Compatibility*, in the Tapo app under Me › Third-Party Services. It is the pas
 account; there is no user name to give.
 
 **Movements**: while the app is open and signed in with an email, it asks TP-Link's cloud every 30
-seconds what the cameras noticed, and shows it. This has not been tried with a real account yet.
+seconds what the cameras noticed, and shows it. `judas --events` prints them instead, without a window
+and without opening the camera. Only what the Tapo app is set to notify about is there.
 
 The app keeps only hashes of the password, tokens and the TP-Link session, in the desktop keyring. Those hashes open the
 cameras, so they are as private as the password. The password itself goes to TP-Link when signing in

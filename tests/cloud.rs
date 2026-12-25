@@ -182,14 +182,14 @@ fn lists_the_new_movements_of_every_page() {
         assert_eq!(body["indexTime"], 1000);
         if body["index"] == 0 {
             success(json!({ "total": 4, "hasNextPage": true, "notifications": [
-                { "msgType": "PetDetected", "time": 3000, "title": "Poulailler" },
-                { "msgType": "Motion", "time": 1000, "title": "already known" },
+                { "msgType": "PetDetected", "time": "3000", "title": "Poulailler" },
+                { "msgType": "Motion", "time": "1000", "title": "already known" },
                 { "msgType": "marketPromotion", "time": 2500, "title": "-20 %" },
             ]}))
         } else {
             assert_eq!(body["index"], 3);
             success(json!({ "total": 4, "hasNextPage": false, "notifications": [
-                { "msgType": "Motion", "time": 2000, "title": "Poulailler" },
+                { "msgType": "Motion", "time": "2000", "title": "Poulailler" },
             ]}))
         }
     });
