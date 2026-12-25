@@ -9,3 +9,8 @@ Terminal=false
 Categories=AudioVideo;Video;GTK;
 Keywords=camera;Tapo;TP-Link;caméra;
 StartupNotify=true
+Actions=journal;
+
+[Desktop Action journal]
+Name=Journal
+Exec=judas --journal

@@ -48,8 +48,20 @@ Compatibility*, in the Tapo app under Me › Third-Party Services. It is the pas
 account; there is no user name to give.
 
 **Movements**: while the app is open and signed in with an email, it asks TP-Link's cloud every 30
-seconds what the cameras noticed, and shows it. `judas --events` prints them instead, without a window
-and without opening the camera. Only what the Tapo app is set to notify about is there.
+seconds what the cameras noticed. Only what the Tapo app is set to notify about is there.
+
+**Journal** (Ctrl+J): movements, looks and notes, with a search and one page at a time. It is a SQLite
+database in `~/.local/share/judas`, beside its pictures and sounds; nothing is sent anywhere.
+
+Without the window:
+
+```sh
+judas --journal   # the journal alone, the camera stays closed
+judas --events    # print and write down each new movement, the camera stays closed
+judas --look      # keep a picture and 5 seconds of sound, then close the camera
+judas --note "Both hens are in" 12   # say what entry 12 shows
+judas --battery   # what is left, without waking the camera up
+```
 
 The app keeps only hashes of the password, tokens and the TP-Link session, in the desktop keyring. Those hashes open the
 cameras, so they are as private as the password. The password itself goes to TP-Link when signing in
