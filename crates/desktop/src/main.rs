@@ -16,6 +16,9 @@ use adw::prelude::*;
 const APPLICATION_ID: &str = "be.valuya.Judas";
 
 fn main() -> gtk::glib::ExitCode {
+    if std::env::args().skip(1).eq(["--events"]) {
+        return events::print();
+    }
     let application = adw::Application::builder()
         .application_id(APPLICATION_ID)
         .build();

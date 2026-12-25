@@ -364,7 +364,7 @@ impl Cloud {
                     "appType": APP_TYPE,
                     "contentVersion": 3,
                     "deviceToken": "",
-                    "direction": "ASC",
+                    "direction": "asc",
                     "index": index,
                     "indexTime": since,
                     "limit": MOVEMENTS_PER_PAGE,
@@ -555,8 +555,9 @@ fn camera(device: &Value) -> Option<CloudCamera> {
 fn movement(notification: &Value) -> Option<Movement> {
     let name = notification["msgType"].as_str()?;
     let (_, kind) = MOVEMENTS.into_iter().find(|(known, _)| *known == name)?;
+    let time = &notification["time"];
     Some(Movement {
-        time: notification["time"].as_i64()?,
+        time: time.as_i64().or_else(|| time.as_str()?.parse().ok())?,
         kind,
         title: text(notification, "title").unwrap_or_default(),
     })
