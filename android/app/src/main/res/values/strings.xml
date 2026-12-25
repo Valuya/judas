@@ -1,0 +1,40 @@
+<resources>
+    <string name="app_name" translatable="false">Judas</string>
+    <string name="event" translatable="false">%1$s · %2$s</string>
+    <string name="watch">Watch live</string>
+    <string name="account">Account</string>
+    <string name="events">Events of the last 7 days</string>
+    <string name="no_events">Nothing noticed in the last 7 days</string>
+    <string name="events_need_account">Sign in with an email to see the events</string>
+    <string name="loading">Loading…</string>
+    <string name="movement">Movement</string>
+    <string name="animal">Animal</string>
+    <string name="person">Person</string>
+    <string name="battery">Camera battery: %1$d %%</string>
+    <string name="battery_charging">Camera battery: %1$d %%, charging</string>
+    <string name="email">TP-Link account email</string>
+    <string name="email_hint">Leave the email empty to use only the local network</string>
+    <string name="password">TP-Link account password</string>
+    <string name="address">Camera address (optional)</string>
+    <string name="code">Verification code</string>
+    <string name="sign_in">Sign in</string>
+    <string name="signing_in">Signing in…</string>
+    <string name="code_tapo">TP-Link sent a code to the Tapo app</string>
+    <string name="code_email">TP-Link sent a code by email</string>
+    <string name="code_authenticator">Enter the code of your authenticator app</string>
+    <string name="code_phone">TP-Link sent a code by text message</string>
+    <string name="connecting">Waking the camera up…</string>
+    <string name="live_help">OK: high or standard definition · Back: close the camera</string>
+    <string name="high_definition">High definition</string>
+    <string name="standard_definition">Standard definition</string>
+    <string name="closed_to_save_battery">Camera closed after 5 minutes to save its battery</string>
+    <string name="error_unknown_account">TP-Link does not know this email</string>
+    <string name="error_wrong_password">Wrong password</string>
+    <string name="error_locked">Too many attempts: TP-Link locked the account for a while</string>
+    <string name="error_expired">Please sign in again</string>
+    <string name="error_no_keys">This version was built without TP-Link’s keys: leave the email empty</string>
+    <string name="error_cloud">TP-Link did not answer as expected</string>
+    <string name="error_rejected">The camera refused this account</string>
+    <string name="error_not_found">Camera not found on this network</string>
+    <string name="error_camera">The camera hung up</string>
+</resources>

@@ -13,4 +13,6 @@ mod transport_stream;
 pub use auth::{AccountSecret, Login, Proof};
 pub use error::StreamError;
 pub use session::{Resolution, STREAM_PORT, Session, Stopper};
-pub use transport_stream::{AudioExtractor, starts_with_key_frame};
+pub use transport_stream::{
+    AudioExtractor, VideoCodec, VideoExtractor, VideoFrame, starts_with_key_frame,
+};

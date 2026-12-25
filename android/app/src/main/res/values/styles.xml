@@ -1,0 +1,10 @@
+<resources>
+    <style name="Judas" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+    <color name="background">#15181C</color>
+    <color name="card">#242A31</color>
+    <color name="accent">#F2B84B</color>
+    <color name="faint">#A9B2BC</color>
+</resources>

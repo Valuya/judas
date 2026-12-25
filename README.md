@@ -70,6 +70,20 @@ with an email address, as it does from the Tapo app.
 Pictures go to `~/Pictures/Judas` and recordings to `~/Videos/Judas`, or wherever the desktop puts
 pictures and videos.
 
+## Google TV
+
+`android/` is an app for Google TV and Android TV: the events of the last 7 days, the battery and the
+live view. The camera is only open while the live view is on the screen, and for 5 minutes at most
+without a key press. It needs the Android SDK and NDK, and `cargo-ndk`:
+
+```sh
+cd android && ANDROID_HOME=~/Android/Sdk ./gradlew assembleRelease
+adb connect <television>:<port> && adb install app/build/outputs/apk/release/app-release.apk
+```
+
+The build copies `~/.config/judas/tapo-app.json` into the APK when it is there: such an APK holds
+TP-Link's keys, so keep it for yourself. Without it only the password sign-in works.
+
 ## Protocol
 
 The camera runs an HTTP service on TCP 8800. Read from the Tapo Android app
