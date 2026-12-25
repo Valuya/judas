@@ -34,10 +34,35 @@ impl Codec {
     }
 }
 
+/// Cuts a transport stream into packets, whatever the size of the pieces it comes in.
+#[derive(Default)]
+struct Cutter {
+    pending: Vec<u8>,
+}
+
+impl Cutter {
+    fn push(&mut self, media: &[u8], mut read: impl FnMut(&Packet)) {
+        self.pending.extend_from_slice(media);
+        let pending = std::mem::take(&mut self.pending);
+        let mut rest = pending.as_slice();
+        while rest.len() >= PACKET_SIZE {
+            if rest[0] == SYNC_BYTE {
+                if let Some(packet) = Packet::parse(&rest[..PACKET_SIZE]) {
+                    read(&packet);
+                }
+                rest = &rest[PACKET_SIZE..];
+            } else {
+                rest = &rest[1..];
+            }
+        }
+        self.pending = rest.to_vec();
+    }
+}
+
 /// Pulls the sound out of a transport stream, as 16-bit mono samples.
 #[derive(Default)]
 pub struct AudioExtractor {
-    pending: Vec<u8>,
+    cutter: Cutter,
     program_map_pid: Option<u16>,
     audio: Option<(u16, Codec)>,
 }
@@ -49,36 +74,88 @@ impl AudioExtractor {
     }
 
     pub fn push(&mut self, media: &[u8]) -> Vec<i16> {
-        self.pending.extend_from_slice(media);
-        let pending = std::mem::take(&mut self.pending);
+        let (map, audio) = (&mut self.program_map_pid, &mut self.audio);
         let mut samples = Vec::new();
-        let mut rest = pending.as_slice();
-        while rest.len() >= PACKET_SIZE {
-            if rest[0] == SYNC_BYTE {
-                self.read_packet(&rest[..PACKET_SIZE], &mut samples);
-                rest = &rest[PACKET_SIZE..];
-            } else {
-                rest = &rest[1..];
+        self.cutter.push(media, |packet| {
+            if packet.pid == 0 {
+                *map = program_map_pid(packet).or(*map);
+            } else if Some(packet.pid) == *map {
+                *audio = find_stream(packet, Codec::from_stream_type).or(*audio);
+            } else if let Some((pid, codec)) = *audio
+                && pid == packet.pid
+            {
+                let sound = packet.elementary_data().unwrap_or_default();
+                samples.extend(sound.iter().map(|byte| codec.decode(*byte)));
             }
-        }
-        self.pending = rest.to_vec();
+        });
         samples
     }
+}
 
-    fn read_packet(&mut self, packet: &[u8], samples: &mut Vec<i16>) {
-        let Some(packet) = Packet::parse(packet) else {
-            return;
-        };
-        if packet.pid == 0 {
-            self.program_map_pid = program_map_pid(&packet).or(self.program_map_pid);
-        } else if Some(packet.pid) == self.program_map_pid {
-            self.audio = audio_stream(&packet).or(self.audio);
-        } else if let Some((pid, codec)) = self.audio
-            && pid == packet.pid
-        {
-            let sound = packet.elementary_data().unwrap_or_default();
-            samples.extend(sound.iter().map(|byte| codec.decode(*byte)));
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoCodec {
+    H264,
+    H265,
+}
+
+impl VideoCodec {
+    fn from_stream_type(stream_type: u8) -> Option<Self> {
+        match stream_type {
+            0x1B => Some(Self::H264),
+            0x24 => Some(Self::H265),
+            _ => None,
         }
+    }
+}
+
+/// One compressed picture, as a decoder expects it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct VideoFrame {
+    pub codec: VideoCodec,
+    /// When to show it, in ticks of 90 kHz.
+    pub time: Option<u64>,
+    pub data: Vec<u8>,
+}
+
+/// Pulls the picture out of a transport stream, for decoders that do not read the stream itself.
+#[derive(Default)]
+pub struct VideoExtractor {
+    cutter: Cutter,
+    program_map_pid: Option<u16>,
+    video: Option<(u16, VideoCodec)>,
+    /// The picture being received: only the start of the next one tells it is complete.
+    current: Option<VideoFrame>,
+}
+
+impl VideoExtractor {
+    pub fn push(&mut self, media: &[u8]) -> Vec<VideoFrame> {
+        let (map, video) = (&mut self.program_map_pid, &mut self.video);
+        let current = &mut self.current;
+        let mut frames = Vec::new();
+        self.cutter.push(media, |packet| {
+            if packet.pid == 0 {
+                *map = program_map_pid(packet).or(*map);
+            } else if Some(packet.pid) == *map {
+                *video = find_stream(packet, VideoCodec::from_stream_type).or(*video);
+            } else if let Some((pid, codec)) = *video
+                && pid == packet.pid
+                && let Some(data) = packet.elementary_data()
+            {
+                let time = packet.presentation_time();
+                // A picture too big for one unit goes on in units without a time of their own.
+                if packet.starts_unit && (time.is_some() || current.is_none()) {
+                    frames.extend(current.replace(VideoFrame {
+                        codec,
+                        time,
+                        data: Vec::new(),
+                    }));
+                }
+                if let Some(frame) = current {
+                    frame.data.extend_from_slice(data);
+                }
+            }
+        });
+        frames
     }
 }
 
@@ -128,6 +205,21 @@ impl<'a> Packet<'a> {
             .strip_prefix(&[0, 0, 1])
             .and_then(|header| header.get(6 + usize::from(*header.get(5)?)..))
     }
+
+    /// In ticks of 90 kHz.
+    fn presentation_time(&self) -> Option<u64> {
+        let header = self.payload.strip_prefix(&[0, 0, 1])?;
+        let has_time = self.starts_unit && header.get(4)? & 0x80 != 0;
+        let bytes = header.get(6..11).filter(|_| has_time)?;
+        let part = |byte: u8, bits: u32| u64::from(byte >> 1) & ((1 << bits) - 1);
+        Some(
+            part(bytes[0], 3) << 30
+                | u64::from(bytes[1]) << 22
+                | part(bytes[2], 7) << 15
+                | u64::from(bytes[3]) << 7
+                | part(bytes[4], 7),
+        )
+    }
 }
 
 fn program_map_pid(packet: &Packet) -> Option<u16> {
@@ -141,7 +233,8 @@ fn program_map_pid(packet: &Packet) -> Option<u16> {
         .map(|program| u16::from_be_bytes([program[2] & 0x1F, program[3]]))
 }
 
-fn audio_stream(packet: &Packet) -> Option<(u16, Codec)> {
+/// The first stream of the program that `codec` knows.
+fn find_stream<T>(packet: &Packet, codec: impl Fn(u8) -> Option<T>) -> Option<(u16, T)> {
     let section = packet.section()?;
     let information = usize::from(u16::from_be_bytes([
         section.get(10)? & 0x0F,
@@ -149,7 +242,7 @@ fn audio_stream(packet: &Packet) -> Option<(u16, Codec)> {
     ]));
     let mut streams = section.get(12 + information..)?;
     while let [stream_type, pid_high, pid_low, length_high, length_low, ..] = *streams {
-        if let Some(codec) = Codec::from_stream_type(stream_type) {
+        if let Some(codec) = codec(stream_type) {
             return Some((u16::from_be_bytes([pid_high & 0x1F, pid_low]), codec));
         }
         let length = usize::from(u16::from_be_bytes([length_high & 0x0F, length_low]));
@@ -277,6 +370,52 @@ mod tests {
         let samples = extractor.push(&stream(0x91, &[0xFF, 0x00, 0x80]));
         assert_eq!(samples[..3], [0, -32_124, 32_124]);
         assert_eq!(extractor.sample_rate(), Some(16_000));
+    }
+
+    #[test]
+    fn puts_pictures_back_together() {
+        let start = |time: u8, data: &[u8]| {
+            let header = [
+                0,
+                0,
+                1,
+                0xE0,
+                0,
+                0,
+                0x80,
+                0x80,
+                5,
+                0x21,
+                0,
+                1,
+                0,
+                time << 1 | 1,
+            ];
+            packet(0x44, true, &[&header, data].concat())
+        };
+        let media = [
+            stream(0x90, &[]),
+            start(3, &[1, 2]),
+            packet(0x44, false, &[3]),
+            packet(0x44, true, &[0, 0, 1, 0xE0, 0, 0, 0x80, 0, 0, 4]),
+            start(9, &[5]),
+            start(12, &[6]),
+        ]
+        .concat();
+        for cut in [1, 100, media.len()] {
+            let mut extractor = VideoExtractor::default();
+            let frames: Vec<_> = media
+                .chunks(cut)
+                .flat_map(|part| extractor.push(part))
+                .filter(|frame| frame.time.is_some())
+                .map(|frame| (frame.codec, frame.time, frame.data))
+                .collect();
+            let expected = [
+                (VideoCodec::H264, Some(3), vec![1, 2, 3, 4]),
+                (VideoCodec::H264, Some(9), vec![5]),
+            ];
+            assert_eq!(frames, expected, "cut every {cut} bytes");
+        }
     }
 
     #[test]

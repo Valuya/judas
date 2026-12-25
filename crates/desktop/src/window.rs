@@ -8,14 +8,14 @@ use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use tapo_stream::cloud::{
-    Account, Cloud, CloudError, CodeSource, Movement, MovementKind, PendingSignIn, SignIn,
-};
+use tapo_stream::cloud::{Account, Cloud, CloudError, CodeSource, Movement, PendingSignIn, SignIn};
 use tapo_stream::{AccountSecret, Login, Proof, Resolution};
 
 use crate::country;
 use crate::events;
 use crate::i18n::tr;
+use crate::journal::Kind;
+use crate::journal_view;
 use crate::player::{Event, Failure, Outputs, Player, Request, parse_address};
 use crate::recording::{Recording, new_file};
 use crate::secret;
@@ -275,6 +275,9 @@ impl Window {
                 this.ask_for_password(None);
             })
             .build();
+        let journal = gio::ActionEntry::builder("journal")
+            .activate(|window: &adw::ApplicationWindow, _, _| journal_view::show_over(window))
+            .build();
         let this = self.clone();
         let saves_battery = gio::ActionEntry::builder("saves-battery")
             .state(self.settings.borrow().saves_battery.to_variant())
@@ -286,7 +289,8 @@ impl Window {
             })
             .build();
         self.window
-            .add_action_entries([full_screen, leave, sign_in, saves_battery]);
+            .add_action_entries([full_screen, leave, sign_in, journal, saves_battery]);
+        application.set_accels_for_action("win.journal", &["<Control>j"]);
         application.set_accels_for_action("win.full-screen", &["F11"]);
         application.set_accels_for_action("win.leave-full-screen", &["Escape"]);
         application.set_accels_for_action("window.close", &["<Control>q", "<Control>w"]);
@@ -406,11 +410,7 @@ impl Window {
     }
 
     fn show_movement(&self, movement: &Movement) {
-        let what = match movement.kind {
-            MovementKind::Unknown => tr("Movement"),
-            MovementKind::Pet => tr("Animal"),
-            MovementKind::Person => tr("Person"),
-        };
+        let what = Kind::from(movement.kind).name();
         let time = glib::DateTime::from_unix_local(movement.time / 1000)
             .and_then(|time| time.format("%H:%M"))
             .unwrap_or_default();
@@ -922,6 +922,7 @@ impl Controls {
 
     fn header(&self) -> adw::HeaderBar {
         let menu = gio::Menu::new();
+        menu.append(Some(tr("Journal")), Some("win.journal"));
         menu.append(
             Some(tr("Pause after 5 minutes to save the battery")),
             Some("win.saves-battery"),

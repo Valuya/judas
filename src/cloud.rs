@@ -178,9 +178,16 @@ pub struct PendingSignIn {
 }
 
 pub struct CloudCamera {
+    id: String,
     pub model: String,
     /// Opens the camera on the local network, instead of the account password.
     pub local_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Battery {
+    pub percent: u8,
+    pub is_charging: bool,
 }
 
 pub struct Cloud {
@@ -325,20 +332,50 @@ impl Cloud {
     }
 
     pub fn cameras(&self, account: &Account) -> Result<Vec<CloudCamera>, CloudError> {
+        self.cameras_of(&self.device_server(account)?, account)
+    }
+
+    /// The battery of the first camera that has one, as the camera last reported it: asking does
+    /// not wake it up.
+    pub fn battery(&self, account: &Account) -> Result<Option<Battery>, CloudError> {
+        let server = self.device_server(account)?;
+        for camera in self.cameras_of(&server, account)? {
+            let request = self
+                .agent
+                .get(format!("{server}/v1/things/shadows"))
+                .query("thingNames", &camera.id);
+            let answer = self.device_request(request, &account.token)?;
+            let state = &answer["shadows"][0]["state"]["reported"];
+            let percent = state["batteryRemainingPercent"].as_u64();
+            if let Some(percent) = percent.and_then(|percent| u8::try_from(percent).ok()) {
+                let is_charging = state["batteryCharging"] == true;
+                return Ok(Some(Battery {
+                    percent,
+                    is_charging,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn device_server(&self, account: &Account) -> Result<String, CloudError> {
         let services = self.account_request(
             &account.server,
             "common/getAppServiceUrl",
             Some(&account.token),
             &json!({ "serviceIds": DEVICE_SERVICES }),
         )?;
-        let server = self.server(
+        self.server(
             DEVICE_SERVICES
                 .into_iter()
                 .find_map(|service| text(&services["serviceUrls"], service)),
-        )?;
+        )
+    }
+
+    fn cameras_of(&self, server: &str, account: &Account) -> Result<Vec<CloudCamera>, CloudError> {
         let mut cameras = Vec::new();
         for page in 0..MAX_PAGES {
-            let answer = self.devices(&server, &account.token, page)?;
+            let answer = self.devices(server, &account.token, page)?;
             let devices = answer["data"]
                 .as_array()
                 .ok_or_else(|| CloudError::Protocol("no device list".to_owned()))?;
@@ -388,7 +425,7 @@ impl Cloud {
     }
 
     fn devices(&self, server: &str, token: &str, page: usize) -> Result<Value, CloudError> {
-        let response = self
+        let request = self
             .agent
             .get(format!("{server}/v2/things"))
             .query("page", page.to_string())
@@ -396,7 +433,17 @@ impl Cloud {
             .query("includePcDevice", "false")
             .query("includeKasaShareDevices", "false")
             .query("includeMatterDevice", "false")
-            .query("includeExternalVendorDeviceInfo", "false")
+            .query("includeExternalVendorDeviceInfo", "false");
+        self.device_request(request, token)
+    }
+
+    /// The answer of the device service, which has to succeed.
+    fn device_request(
+        &self,
+        request: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+        token: &str,
+    ) -> Result<Value, CloudError> {
+        let response = request
             .header("Authorization", format!("ut|{token}"))
             .header("app-cid", format!("app:{APP_TYPE}:{}", self.terminal))
             .header("x-app-name", APP_TYPE)
@@ -544,6 +591,7 @@ fn account(server: String, result: Value) -> Result<Account, CloudError> {
 fn camera(device: &Value) -> Option<CloudCamera> {
     let kind = text(device, "deviceType")?;
     kind.to_uppercase().contains("CAMERA").then(|| CloudCamera {
+        id: text(device, "thingName").unwrap_or_default(),
         model: ["model", "deviceModel"]
             .into_iter()
             .find_map(|name| text(device, name))

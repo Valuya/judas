@@ -227,3 +227,30 @@ fn tp_link_answers_a_signed_request() {
         "{error:?}"
     );
 }
+
+#[test]
+fn reads_the_battery_of_the_camera() {
+    let cloud = cloud(|line, head, body, address| {
+        if line.contains("getAppServiceUrl") {
+            return signed_in(line, head, body, address);
+        }
+        assert!(head.contains("ut|laissez-passer"), "{head}");
+        if line.starts_with("GET /v2/things?") {
+            return json!({ "data": [
+                { "deviceType": "SMART.TAPOPLUG", "thingName": "prise" },
+                { "deviceType": "SMART.IPCAMERA", "model": "TC82", "thingName": "poulailler" },
+            ]});
+        }
+        assert!(
+            line.starts_with("GET /v1/things/shadows?thingNames=poulailler "),
+            "{line}"
+        );
+        json!({ "shadows": [{ "state": { "reported": {
+            "batteryRemainingPercent": 19, "batteryCharging": false,
+        }}}]})
+    });
+    let account = json!({ "server": cloud.address(), "token": "laissez-passer" });
+    let account = Account::parse(&account.to_string()).unwrap();
+    let battery = cloud.battery(&account).unwrap().unwrap();
+    assert_eq!((battery.percent, battery.is_charging), (19, false));
+}

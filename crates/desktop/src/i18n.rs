@@ -47,6 +47,24 @@ const FRENCH: &[(&str, &str)] = &[
     ("Movement", "Mouvement"),
     ("Animal", "Animal"),
     ("Person", "Personne"),
+    ("Look", "Coup d'œil"),
+    ("Note", "Note"),
+    ("Journal", "Journal"),
+    ("Search", "Rechercher"),
+    ("Everything", "Tout"),
+    ("Movements", "Mouvements"),
+    ("Looks", "Coups d'œil"),
+    ("Notes", "Notes"),
+    ("Any date", "Toutes les dates"),
+    ("Last 24 hours", "Dernières 24 heures"),
+    ("Last 7 days", "7 derniers jours"),
+    ("Last 30 days", "30 derniers jours"),
+    ("Nothing found", "Rien trouvé"),
+    ("Listen", "Écouter"),
+    ("Newer", "Plus récents"),
+    ("Older", "Plus anciens"),
+    ("Refresh", "Actualiser"),
+    ("battery", "batterie"),
     ("Verification code", "Code de vérification"),
     ("Signing in to TP-Link…", "Connexion à TP-Link…"),
     ("Missing file:", "Fichier manquant :"),
@@ -159,12 +177,20 @@ mod tests {
     /// Every text given to `tr` in the interface has a translation.
     #[test]
     fn everything_is_translated() {
-        let source = include_str!("window.rs");
+        let source = [
+            include_str!("window.rs"),
+            include_str!("journal.rs"),
+            include_str!("journal_view.rs"),
+        ]
+        .concat();
         let texts = source
             .split("tr(")
             .skip(1)
             .filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next());
         for text in texts {
+            assert!(FRENCH.iter().any(|(english, _)| *english == text), "{text}");
+        }
+        for text in crate::journal_view::choices() {
             assert!(FRENCH.iter().any(|(english, _)| *english == text), "{text}");
         }
     }

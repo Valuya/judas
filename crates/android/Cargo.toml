@@ -1,0 +1,18 @@
+[package]
+name = "judas-android"
+description = "What the Judas app for Google TV takes from tapo-stream"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "judas"
+crate-type = ["cdylib"]
+
+# No `unsafe_code = "forbid"` here: exporting a function to Java takes an unsafe attribute.
+[lints.clippy]
+unwrap_used = "warn"
+
+[dependencies]
+tapo-stream.workspace = true
+jni = "0.21"
+serde_json = "1"
